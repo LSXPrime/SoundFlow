@@ -333,7 +333,7 @@ jobs:
               -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO \
               -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO"
           elif [ "${{ matrix.platform }}" == "macOS" ]; then
-            CMAKE_FLAGS="-DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_target_arch }}"
+            CMAKE_FLAGS="-DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_target_arch }} -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"
           elif [ "${{ matrix.platform }}" == "Linux" ]; then
             # Add specific flags for Linux cross-compilation
             if [ "${{ matrix.arch }}" == "armv7l" ]; then
@@ -455,6 +455,8 @@ jobs:
           LIB_PATH="runtimes/${{ matrix.rid }}/native/libminiaudio.dylib"
           echo "--- Dependencies for macOS ---"
           otool -L "$LIB_PATH"
+          echo "--- Minimum macOS version ---"
+          otool -l "$LIB_PATH" | grep -A4 LC_BUILD_VERSION
           echo "--- Symbols ---"
           nm -g "$LIB_PATH" | grep " T "
 
