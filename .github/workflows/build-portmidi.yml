@@ -109,7 +109,7 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             CMAKE_ARGS+=("-G" "Visual Studio 18 2026" "-A" "${{ matrix.cmake_generator_arch }}")
           elif [[ "$RUNNER_OS" == "macOS" ]]; then
-            CMAKE_ARGS+=("-DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }}")
+            CMAKE_ARGS+=("-DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }}" "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0")
           fi
 
           cmake -S . -B build \
@@ -152,6 +152,8 @@ jobs:
             file "$LIB_PATH/libportmidi.dylib"
             echo "--- Dependencies ---"
             otool -L "$LIB_PATH/libportmidi.dylib"
+            echo "--- Minimum macOS version ---"
+            otool -l "$LIB_PATH/libportmidi.dylib" | grep -A4 LC_BUILD_VERSION
           elif [[ "$RUNNER_OS" == "Linux" ]]; then
             echo "--- Architecture ---"
             file "$LIB_PATH/libportmidi.so"
