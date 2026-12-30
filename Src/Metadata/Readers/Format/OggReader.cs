@@ -2,6 +2,7 @@ using System.Text;
 using SoundFlow.Metadata.Abstracts;
 using SoundFlow.Metadata.Models;
 using SoundFlow.Metadata.Readers.Tags;
+using SoundFlow.Metadata.Utilities;
 using SoundFlow.Structs;
 
 namespace SoundFlow.Metadata.Readers.Format;
@@ -21,11 +22,15 @@ internal class OggReader : BaseSoundFormatReader
         try
         {
             // The first page must contain an identification header for the codec.
-            var page = await ReadNextPageAsync(stream);
-            if (page == null || page.Packets.Count == 0)
+            var page = await OggPage.ReadAsync(stream);
+            var packets = new List<byte[]>();
+            using var pending = new MemoryStream();
+            page?.CollectPackets(packets, pending, 2);
+            if (page == null || packets.Count == 0)
                 return new HeaderNotFoundError("Ogg Page");
 
-            var idPacket = page.Packets[0];
+            var serialNumber = page.SerialNumber;
+            var idPacket = packets[0];
 
             // Determine the codec from the identification packet.
             if (idPacket is [0x01, _, _, _, _, _, _, ..] && Encoding.ASCII.GetString(idPacket, 1, 6) == "vorbis")
@@ -35,11 +40,13 @@ internal class OggReader : BaseSoundFormatReader
             else
                 return new UnsupportedFormatError("Ogg stream is not a supported Vorbis or Opus stream.");
 
-            // The second page should contain the comment header (tags).
-            page = await ReadNextPageAsync(stream);
-            if (page is { Packets.Count: > 0 } && options.ReadTags)
+            // The second packet should contain the comment header (tags). It can span several pages.
+            while (options.ReadTags && packets.Count < 2 && (page = await OggPage.ReadAsync(stream)) != null)
+                if (page.SerialNumber == serialNumber) page.CollectPackets(packets, pending, 2);
+
+            if (packets.Count > 1 && options.ReadTags)
             {
-                var commentPacket = page.Packets[0];
+                var commentPacket = packets[1];
                 switch (info.CodecName)
                 {
                     case "Vorbis" when commentPacket.Length > 7 && commentPacket[0] == 0x03:
@@ -110,42 +117,6 @@ internal class OggReader : BaseSoundFormatReader
         info.SampleRate = BitConverter.ToInt32(packet, 12);
     }
 
-    private async Task<OggPage?> ReadNextPageAsync(Stream stream)
-    {
-        var page = new OggPage();
-
-        var fourByteBuffer = new byte[4];
-        while (await stream.ReadAsync(fourByteBuffer.AsMemory(0, 1)) > 0)
-        {
-            if (fourByteBuffer[0] == 'O')
-                if (await stream.ReadAsync(fourByteBuffer.AsMemory(1, 3)) == 3 &&
-                    fourByteBuffer[1] == 'g' && fourByteBuffer[2] == 'g' && fourByteBuffer[3] == 'S')
-                {
-                    stream.Position -= 4;
-                    break;
-                }
-
-            if (stream.Position >= stream.Length) return null;
-        }
-
-        var headerBytes = new byte[27];
-        if (await stream.ReadAsync(headerBytes.AsMemory(0, 27)) < 27) return null;
-
-        page.GranulePosition = BitConverter.ToInt64(headerBytes, 6);
-        int pageSegments = headerBytes[26];
-        var segmentTable = new byte[pageSegments];
-        await stream.ReadExactlyAsync(segmentTable, 0, pageSegments);
-
-        foreach (var segmentLength in segmentTable)
-        {
-            var packetBytes = new byte[segmentLength];
-            await stream.ReadExactlyAsync(packetBytes, 0, segmentLength);
-            page.Packets.Add(packetBytes);
-        }
-
-        return page;
-    }
-
     private async Task<long> FindLastPageGranuleAsync(Stream stream)
     {
         const int bufferSize = 65536;
@@ -163,11 +134,5 @@ internal class OggReader : BaseSoundFormatReader
                     return BitConverter.ToInt64(buffer, i + 6);
 
         return -1;
-    }
-
-    private class OggPage
-    {
-        public long GranulePosition { get; set; }
-        public List<byte[]> Packets { get; } = [];
     }
 }
