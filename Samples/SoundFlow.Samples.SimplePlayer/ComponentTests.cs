@@ -30,6 +30,7 @@ internal static class ComponentTests
             TestFilter();
             TestMixer();
             TestSoundPlayer();
+            TestWsolaTimeStretcher();
             TestSurroundPlayer();
             TestRecorder(); // Note: Requires microphone
             TestVoiceActivityDetector(); // Note: Requires microphone
@@ -72,6 +73,24 @@ internal static class ComponentTests
     }
 
     #region Component Tests
+
+    private static void TestWsolaTimeStretcher()
+    {
+        // The Fast preset at 4x advances 4096 stereo samples per 1024 output samples.
+        // After two hops, the next window starts 1536 samples beyond this first chunk.
+        var input = new float[6656];
+        foreach (var capacity in new[] { 3072, 2048 }) // Insufficient input and full output exits
+        {
+            var stretcher = new WsolaTimeStretcher(2, 4f);
+            var output = new float[capacity];
+            var first = stretcher.Process(input, output, out var consumed, out _);
+            // A window plus search radius is not enough until the outstanding gap is covered.
+            var waiting = stretcher.Process(input.AsSpan(0, 2304), output, out _, out _);
+            var next = stretcher.Process(input.AsSpan(0, 1536), output, out _, out _);
+            if (consumed != input.Length || first != 2048 || waiting != 0 || next != 1024)
+                throw new InvalidOperationException("WSOLA lost the input position across chunks.");
+        }
+    }
 
     private static void TestOscillator()
     {

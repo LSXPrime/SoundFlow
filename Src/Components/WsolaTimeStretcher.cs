@@ -118,7 +118,6 @@ public class WsolaTimeStretcher
     private int _windowSizeSamples;
     private float[] _inputBufferInternal = [];
     private int _inputBufferValidSamples;
-    private int _inputBufferReadPos;
     private int _nominalInputPos;
 
     private float[] _prevOutputTail = [];
@@ -262,7 +261,6 @@ public class WsolaTimeStretcher
     private void ResetState()
     {
         _inputBufferValidSamples = 0;
-        _inputBufferReadPos = 0;
         _nominalInputPos = 0;
         Array.Clear(_prevOutputTail, 0, _prevOutputTail.Length);
         _actualPrevTailLength = 0;
@@ -312,17 +310,6 @@ public class WsolaTimeStretcher
         // 1. Manage Input Buffer
         if (!input.IsEmpty)
         {
-            // If the buffer is full, or we have significant discarded data, shift left.
-            if (_inputBufferReadPos > 0 && _inputBufferValidSamples > _inputBufferReadPos)
-            {
-                Buffer.BlockCopy(_inputBufferInternal, _inputBufferReadPos * sizeof(float), _inputBufferInternal, 0,
-                    (_inputBufferValidSamples - _inputBufferReadPos) * sizeof(float));
-
-                _nominalInputPos -= _inputBufferReadPos;
-                _inputBufferValidSamples -= _inputBufferReadPos;
-                _inputBufferReadPos = 0;
-            }
-
             var spaceInInputBuffer = _inputBufferInternal.Length - _inputBufferValidSamples;
             var toCopy = Math.Min(spaceInInputBuffer, input.Length);
             if (toCopy > 0)
@@ -367,25 +354,10 @@ public class WsolaTimeStretcher
                 var requiredSamples = basePosInInput + searchRadiusSamples + currentWindowSizeSamples;
 
                 // Check Data Availability
-                if (_inputBufferValidSamples < requiredSamples)
+                if (_inputBufferValidSamples < requiredSamples &&
+                    (!_isFlushing || _inputBufferValidSamples < basePosInInput + currentWindowSizeSamples))
                 {
-                    if (!_isFlushing || (_inputBufferValidSamples < basePosInInput + currentWindowSizeSamples))
-                    {
-                        // Shift if we have dead space and need to read more
-                        if (_inputBufferReadPos > 0)
-                        {
-                            Buffer.BlockCopy(_inputBufferInternal, _inputBufferReadPos * sizeof(float),
-                                _inputBufferInternal, 0,
-                                (_inputBufferValidSamples - _inputBufferReadPos) * sizeof(float));
-
-                            _nominalInputPos -= _inputBufferReadPos;
-                            _inputBufferValidSamples -= _inputBufferReadPos;
-                            _inputBufferReadPos = 0;
-                        }
-
-                        sourceSamplesRepresentedByOutput = totalSourceSamplesForThisCall;
-                        return samplesWrittenToOutput;
-                    }
+                    break;
                 }
 
                 var bestOffsetSamples = 0;
@@ -614,31 +586,17 @@ public class WsolaTimeStretcher
 
                 // Advance the nominal position by the speed-dependent analysis hop.
                 _nominalInputPos += analysisHopSamples;
-
-                // Update discard pointer (keep enough history for negative search offsets).
-                var safeDiscardPoint = _nominalInputPos - searchRadiusSamples;
-                if (safeDiscardPoint > _inputBufferReadPos)
-                {
-                    _inputBufferReadPos = safeDiscardPoint;
-                }
             }
         }
 
-        var remainingInternalInput = _inputBufferValidSamples - _inputBufferReadPos;
-        if (_inputBufferReadPos > 0 && remainingInternalInput > 0)
+        // Keep the search history. A fast hop can extend past the buffered input,
+        // so advance the buffer origin only by samples we actually received.
+        var discard = Math.Min(_inputBufferValidSamples, _nominalInputPos - searchRadiusSamples);
+        if (discard > 0)
         {
-            Buffer.BlockCopy(_inputBufferInternal, _inputBufferReadPos * sizeof(float), _inputBufferInternal, 0,
-                remainingInternalInput * sizeof(float));
-
-            _nominalInputPos -= _inputBufferReadPos;
-            _inputBufferValidSamples = remainingInternalInput;
-            _inputBufferReadPos = 0;
-        }
-        else if (remainingInternalInput <= 0)
-        {
-            _inputBufferValidSamples = 0;
-            _inputBufferReadPos = 0;
-            _nominalInputPos = 0;
+            _inputBufferValidSamples -= discard;
+            _nominalInputPos -= discard;
+            _inputBufferInternal.AsSpan(discard, _inputBufferValidSamples).CopyTo(_inputBufferInternal);
         }
 
         sourceSamplesRepresentedByOutput = totalSourceSamplesForThisCall;
